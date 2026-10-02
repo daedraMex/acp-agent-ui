@@ -28,6 +28,9 @@ function AppLayoutContent({
   const location = useLocation();
   const [isDragging, setIsDragging] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  // El panel de filtros vive en NavigationPanel pero su apertura se gobierna
+  // aquí: con el sidebar cerrado, el icono flotante debe poder abrirlo.
+  const [filtroAbierto, setFiltroAbierto] = useState(false);
   const isResizing = useRef(false);
   const startX = useRef(0);
   const startWidth = useRef(0);
@@ -107,7 +110,11 @@ function AppLayoutContent({
                   className="fixed inset-y-0 left-0 z-30 w-[min(280px,85vw)] p-2"
                 >
                   <div className="h-full w-full overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
-                    <NavigationPanel conversations={conversations} />
+                    <NavigationPanel
+                      conversations={conversations}
+                      filtroAbierto={filtroAbierto}
+                      setFiltroAbierto={setFiltroAbierto}
+                    />
                   </div>
                 </motion.div>
               </>
@@ -116,14 +123,19 @@ function AppLayoutContent({
         ) : (
           <motion.div
             initial={false}
-            animate={{ width: isNavExpanded ? navWidth : 0 }}
+            animate={{ width: isNavExpanded ? navWidth : 80 }}
             transition={
               isDragging ? { duration: 0 } : { type: "spring", stiffness: 400, damping: 40 }
             }
             style={{ height: "100%" }}
             className="relative h-full flex-shrink-0 overflow-hidden"
           >
-            <NavigationPanel conversations={conversations} />
+            <NavigationPanel
+              conversations={conversations}
+              filtroAbierto={filtroAbierto}
+              setFiltroAbierto={setFiltroAbierto}
+              colapsado={!isNavExpanded}
+            />
             {isNavExpanded && (
               <div
                 className="absolute right-0 top-0 h-full w-2 cursor-col-resize transition-colors hover:bg-border-primary/30"

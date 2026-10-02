@@ -32,6 +32,7 @@ import { Fragment, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "~/lib/utils";
 import { SidebarIcon } from "~/components/Sidebar/atoms/SidebarIcon";
+import { useNavigationContext } from "./NavigationContext";
 import type { ConversationSummary } from "~/.server/acp";
 
 interface NavItem {
@@ -47,6 +48,10 @@ const NAV_ITEMS: NavItem[] = [
   { id: "skills", path: "/skills", label: "Habilidades", icon: Zap },
   { id: "apps", path: "/apps", label: "Apps", icon: AppWindow },
   { id: "schedules", path: "/schedules", label: "Agenda", icon: Clock },
+];
+
+/** El grupo "Más", plegable, al fondo del panel. */
+const MAS_ITEMS: NavItem[] = [
   { id: "extensions", path: "/extensions", label: "Extensiones", icon: Puzzle },
   { id: "whatsapp", path: "/whatsapp", label: "WhatsApp", icon: MessageCircle },
   { id: "sessions", path: "/sessions", label: "Historial", icon: History },
@@ -204,14 +209,20 @@ function SessionRow({
  */
 export function NavigationPanel({
   conversations,
+  filtroAbierto,
+  setFiltroAbierto,
+  colapsado = false,
 }: {
   conversations: ConversationSummary[];
+  filtroAbierto: boolean;
+  setFiltroAbierto: (v: boolean) => void;
+  colapsado?: boolean;
 }) {
   const location = useLocation();
+  const { setIsNavExpanded } = useNavigationContext();
   const [isChatsExpanded, setIsChatsExpanded] = useState(true);
-  // Panel de filtros: se abre y cierra con el icono del embudo; al cerrarlo,
-  // los valores vuelven al inicio (así no quedan filtros invisibles).
-  const [filtroAbierto, setFiltroAbierto] = useState(false);
+  // El grupo "Más" del fondo del panel, plegable.
+  const [masAbierto, setMasAbierto] = useState(false);
   // Qué fila tiene su submenú lateral abierto, y dónde pintarlo: el sidebar
   // recorta lo que se sale de él (overflow-hidden para la animación de
   // colapso), así que el submenú se dibuja en un portal sobre <body>.
@@ -279,6 +290,147 @@ export function NavigationPanel({
     return "";
   };
 
+  // Submenú lateral: en un portal sobre <body>, para que el sidebar
+  // (overflow-hidden) no lo recorte. Lo comparten la vista completa y la
+  // franja angosta.
+  const submenuPortal =
+    filtroAbierto && submenuAbierto && submenuPos
+      ? createPortal(
+          <>
+            {/* Clic afuera cierra el submenú (y deja el panel abierto). */}
+            <div className="fixed inset-0 z-40" onClick={cerrarSubmenu} />
+            <div
+              style={{ top: submenuPos.top, left: submenuPos.left }}
+              className="fixed z-50 flex min-w-[150px] flex-col gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-sidebar)] p-1.5 shadow-xl"
+            >
+              {OPCIONES[submenuAbierto].map((opt, i) => (
+                <button
+                  key={opt}
+                  type="button"
+                  onClick={() => elegirFiltro(submenuAbierto, i)}
+                  className={cn(
+                    "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors",
+                    i === filtros[submenuAbierto]
+                      ? "bg-[var(--color-primary-subtle)] font-medium text-[var(--color-primary-text)]"
+                      : "text-[var(--color-text-main)] hover:bg-[var(--color-surface-subtle)]"
+                  )}
+                >
+                  <span className="truncate">{opt}</span>
+                  {i === filtros[submenuAbierto] && (
+                    <Check className="h-3 w-3 shrink-0" />
+                  )}
+                </button>
+              ))}
+            </div>
+          </>,
+          document.body
+        )
+      : null;
+
+  // Colapsado: rail de iconos, al estilo Cruip — la navegación en iconos con
+  // separadores "•••" para los grupos, CHATS en iconos y Ajustes abajo.
+  if (colapsado) {
+    return (
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.15 }}
+        className="flex h-full w-full flex-col border-r border-[var(--color-border)] bg-[var(--color-sidebar)] p-2 outline-none"
+      >
+        {/* Espacio para el botón flotante de AppLayout (PanelLeft) */}
+        <div className="h-[48px]" />
+        <div className="flex flex-col items-center gap-0.5">
+          {NAV_ITEMS.map((item) => (
+            <Link
+              key={item.id}
+              to={item.path}
+              title={item.label}
+              aria-label={item.label}
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-xl transition-colors",
+                isActive(item.path)
+                  ? "bg-[var(--color-primary-subtle)] text-[var(--color-primary-text)]"
+                  : "text-[var(--color-text-muted)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-main)]"
+              )}
+            >
+              <SidebarIcon icon={item.icon} size={20} active={isActive(item.path)} />
+            </Link>
+          ))}
+        </div>
+        <div
+          className="my-2 flex justify-center text-[var(--color-text-caption)]"
+          aria-hidden="true"
+        >
+          •••
+        </div>
+        {/* CHATS en iconos: historial y filtro. */}
+        <div className="flex flex-col items-center gap-0.5">
+          <Link
+            to="/sessions"
+            title="Historial de chat"
+            aria-label="Historial de chat"
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-main)]"
+          >
+            <History className="h-4 w-4" />
+          </Link>
+          <button
+            type="button"
+            title="Filtrar chats"
+            aria-label="Filtrar chats"
+            onClick={() => {
+              setIsNavExpanded(true);
+              setFiltroAbierto(true);
+            }}
+            className="flex h-10 w-10 items-center justify-center rounded-xl text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-main)]"
+          >
+            <ListFilter className="h-4 w-4" />
+          </button>
+        </div>
+        <div
+          className="my-2 flex justify-center text-[var(--color-text-caption)]"
+          aria-hidden="true"
+        >
+          •••
+        </div>
+        <div className="flex flex-col items-center gap-0.5">
+          {MAS_ITEMS.map((item) => (
+            <Link
+              key={item.id}
+              to={item.path}
+              title={item.label}
+              aria-label={item.label}
+              className={cn(
+                "flex h-10 w-10 items-center justify-center rounded-xl transition-colors",
+                isActive(item.path)
+                  ? "bg-[var(--color-primary-subtle)] text-[var(--color-primary-text)]"
+                  : "text-[var(--color-text-muted)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-main)]"
+              )}
+            >
+              <SidebarIcon icon={item.icon} size={20} active={isActive(item.path)} />
+            </Link>
+          ))}
+        </div>
+        {/* Ajustes, anclados abajo. */}
+        <div className="mt-auto flex justify-center border-t border-[var(--color-border-subtle)] pt-2">
+          <Link
+            to="/settings"
+            title="Ajustes"
+            aria-label="Ajustes"
+            className={cn(
+              "flex h-10 w-10 items-center justify-center rounded-xl transition-colors",
+              isActive("/settings")
+                ? "bg-[var(--color-primary-subtle)] text-[var(--color-primary-text)]"
+                : "text-[var(--color-text-muted)] hover:bg-[var(--color-surface-subtle)] hover:text-[var(--color-text-main)]"
+            )}
+          >
+            <SidebarIcon icon={Settings} size={20} active={isActive("/settings")} />
+          </Link>
+        </div>
+        {submenuPortal}
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div
       initial={{ opacity: 0 }}
@@ -290,6 +442,9 @@ export function NavigationPanel({
       <div className="h-[48px]" />
 
       {/* Menú principal */}
+      <div className="mb-1 px-3 text-xs font-semibold uppercase tracking-wider text-[var(--color-text-caption)]">
+        Principal
+      </div>
       <div className="flex flex-col gap-0.5">
         {NAV_ITEMS.map((item) => (
           <NavRow
@@ -328,7 +483,7 @@ export function NavigationPanel({
             <button
               type="button"
               onClick={() => {
-                setFiltroAbierto((v) => !v);
+                setFiltroAbierto(!filtroAbierto);
                 cerrarSubmenu();
                 if (filtroAbierto) setFiltros(FILTROS_INICIO);
               }}
@@ -395,37 +550,7 @@ export function NavigationPanel({
 
         {/* Submenú lateral: en un portal sobre <body>, para que el sidebar
             (overflow-hidden) no lo recorte. */}
-        {filtroAbierto && submenuAbierto && submenuPos &&
-          createPortal(
-            <>
-              {/* Clic afuera cierra el submenú (y deja el panel abierto). */}
-              <div className="fixed inset-0 z-40" onClick={cerrarSubmenu} />
-              <div
-                style={{ top: submenuPos.top, left: submenuPos.left }}
-                className="fixed z-50 flex min-w-[150px] flex-col gap-0.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-sidebar)] p-1.5 shadow-xl"
-              >
-                {OPCIONES[submenuAbierto].map((opt, i) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => elegirFiltro(submenuAbierto, i)}
-                    className={cn(
-                      "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors",
-                      i === filtros[submenuAbierto]
-                        ? "bg-[var(--color-primary-subtle)] font-medium text-[var(--color-primary-text)]"
-                        : "text-[var(--color-text-main)] hover:bg-[var(--color-surface-subtle)]"
-                    )}
-                  >
-                    <span className="truncate">{opt}</span>
-                    {i === filtros[submenuAbierto] && (
-                      <Check className="h-3 w-3 shrink-0" />
-                    )}
-                  </button>
-                ))}
-              </div>
-            </>,
-            document.body
-          )}
+        {submenuPortal}
         {isChatsExpanded && (
           <div className="min-h-0 flex-1 overflow-y-auto pb-2">
             {conversations.length === 0 ? (
@@ -459,8 +584,26 @@ export function NavigationPanel({
         )}
       </div>
 
-      {/* Footer: Ajustes anclado abajo */}
-      <div className="mt-auto border-t border-[var(--color-border-subtle)] pt-4">
+      {/* Footer: el grupo "Más" y Ajustes, anclados abajo. */}
+      <div className="mt-auto border-t border-[var(--color-border-subtle)] pt-3">
+        <button
+          onClick={() => setMasAbierto((v) => !v)}
+          className="mb-1 flex items-center gap-1 px-3 text-xs font-semibold uppercase tracking-wider text-[var(--color-text-caption)] transition-colors hover:text-[var(--color-text-main)]"
+        >
+          {masAbierto ? (
+            <ChevronDown className="h-3 w-3" />
+          ) : (
+            <ChevronRight className="h-3 w-3" />
+          )}
+          <span>Más</span>
+        </button>
+        {masAbierto && (
+          <div className="mb-2 flex flex-col gap-0.5">
+            {MAS_ITEMS.map((item) => (
+              <NavRow key={item.id} item={item} active={isActive(item.path)} />
+            ))}
+          </div>
+        )}
         <NavRow item={SETTINGS_ITEM} active={isActive(SETTINGS_ITEM.path)} />
       </div>
     </motion.div>

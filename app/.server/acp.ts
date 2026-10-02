@@ -356,6 +356,11 @@ let agentNameActual = "";
 // dentro. (Es lo que hace Zed: una conexión por agente, multiplexando.)
 // ---------------------------------------------------------------------------
 const REPLAY_TAIL = Number(process.env.ACP_REPLAY_TAIL ?? 0) || 0;
+// `session/resume` reanuda sin re-playear el historial (capability-gated):
+// abrir un hilo ya no paga el replay contra la caja. La copia de disco es la
+// que sube a memoria. Encendido por defecto; ACP_SESSION_RESUME=0 vuelve al
+// replay completo.
+const RESUMIR = (process.env.ACP_SESSION_RESUME ?? "1") !== "0";
 
 let conexion: { conn: any; caps: any; socket?: any } | null = null;
 let conectando: Promise<{ conn: any; caps: any; socket?: any }> | null = null;
@@ -529,6 +534,8 @@ class GooseSession extends EventEmitter {
   resumeSessionId: string | null = null;
   /** Con qué modelo arrancar, si el humano ya eligió uno antes. */
   modeloPreferido: string | null = null;
+  /** ConfigOptions que el agente devolvió en `session/load`, si los trajo. */
+  private configsDeCarga: any = null;
   /** El nombre que el agente tiene guardado, para no pisarlo si es de verdad. */
   titleFromAgent: string | null = null;
   private replaying = false;
@@ -661,35 +668,71 @@ class GooseSession extends EventEmitter {
     this.setPhase("session");
     const ctx = conn.agent;
     if (this.resumeSessionId) {
-      // El agente repite el hilo como notificaciones `session/update` ANTES de
-      // responder a esta petición; por eso la bandera se baja después.
-      this.replaying = true;
-      // `replayTail` recorta el replay a los últimos N turnos, cortando en
-      // frontera de turno para no partir un par tool-request/response. Sólo
-      // acelera la carga del hilo: el contexto que el agente le pasa al modelo
-      // no cambia. Apagado por defecto; se enciende con ACP_REPLAY_TAIL.
-      await ctx.request("session/load", {
-        sessionId: this.resumeSessionId,
-        cwd: this.cwd,
-        mcpServers: [],
-        ...(REPLAY_TAIL ? { _meta: { replayTail: REPLAY_TAIL } } : {}),
-      });
-      this.replaying = false;
-      this.sessionId = this.resumeSessionId;
-      // El SDK sólo entrega su sesión "activa" cuando nace de un `session/new`;
-      // un hilo reabierto habla por el canal crudo.
-      this.session = new SesionCruda(this.conn, this.resumeSessionId) as any;
-      this.title = pickTitle(this.sessionId, this.messages, this.titleFromAgent);
-      recordTitle(this.sessionId, this.title);
-      // El hilo que el agente acaba de re-playar queda en disco: la próxima
-      // lectura no necesita sesión viva. (Fase 1 de la carga por cola.)
-      guardarMensajes(this.sessionId, this.messages);
+      // `session/resume` reanuda SIN re-playear el historial: lo que hay en
+      // disco es lo que sube a memoria. Sólo si el agente lo anuncia y la
+      // copia ya tiene el hilo; si no, el replay de `session/load` sigue
+      // siendo el camino (y de paso rearma la copia en disco).
+      const yaTenemos = leerMensajes(this.resumeSessionId);
+      const puedeResumir =
+        RESUMIR && Boolean(this.agentCapabilities?.sessionCapabilities?.resume);
+      if (puedeResumir && yaTenemos.length > 0) {
+        // La respuesta trae los configOptions del hilo (el catálogo de modelos
+        // vive ahí): sin leerla, el selector no aparece.
+        const res: any = await ctx.request("session/resume", {
+          sessionId: this.resumeSessionId,
+          cwd: this.cwd,
+          mcpServers: [],
+        });
+        this.sessionId = this.resumeSessionId;
+        // El SDK sólo entrega su sesión "activa" cuando nace de un
+        // `session/new`; un hilo reabierto habla por el canal crudo.
+        this.session = new SesionCruda(this.conn, this.resumeSessionId) as any;
+        this.messages = yaTenemos;
+        this.configsDeCarga = res?.configOptions ?? null;
+        this.title = pickTitle(this.sessionId, this.messages, this.titleFromAgent);
+        recordTitle(this.sessionId, this.title);
+      } else {
+        // Empezar de cero: al reabrir tras una siesta la memoria ya trae el
+        // hilo, y re-playarlo encima lo duplicaría.
+        this.messages = [];
+        // El agente repite el hilo como notificaciones `session/update` ANTES de
+        // responder a esta petición; por eso la bandera se baja después.
+        this.replaying = true;
+        // `replayTail` recorta el replay a los últimos N turnos, cortando en
+        // frontera de turno para no partir un par tool-request/response. Sólo
+        // acelera la carga del hilo: el contexto que el agente le pasa al modelo
+        // no cambia. Apagado por defecto; se enciende con ACP_REPLAY_TAIL.
+        // La respuesta de `session/load` trae los configOptions del hilo (donde
+        // vive el catálogo de modelos): sin leerla, el selector no aparece.
+        const carga: any = await ctx.request("session/load", {
+          sessionId: this.resumeSessionId,
+          cwd: this.cwd,
+          mcpServers: [],
+          ...(REPLAY_TAIL ? { _meta: { replayTail: REPLAY_TAIL } } : {}),
+        });
+        this.replaying = false;
+        this.sessionId = this.resumeSessionId;
+        // El SDK sólo entrega su sesión "activa" cuando nace de un `session/new`;
+        // un hilo reabierto habla por el canal crudo.
+        this.session = new SesionCruda(this.conn, this.resumeSessionId) as any;
+        this.configsDeCarga = carga?.configOptions ?? null;
+        this.title = pickTitle(this.sessionId, this.messages, this.titleFromAgent);
+        recordTitle(this.sessionId, this.title);
+        // El hilo que el agente acaba de re-playar queda en disco: la próxima
+        // lectura no necesita sesión viva. (Fase 1 de la carga por cola.)
+        guardarMensajes(this.sessionId, this.messages);
+      }
     } else {
       this.session = await ctx.buildSession({ cwd: this.cwd, mcpServers: [] }).start();
       this.sessionId = this.session.sessionId;
     }
     this.ready = true;
-    this.applyModelOptions(this.session?.newSessionResponse?.configOptions);
+    this.applyModelOptions(this.session?.newSessionResponse?.configOptions ?? this.configsDeCarga);
+    // Un hilo reabierto cuyo agente no trae configOptions se quedaría sin
+    // selector: se cae al catálogo recordado (con su configId) para que el
+    // selector exista y cambiar de modelo siga funcionando.
+    if (!this.modelConfigId && modelConfigIdCache) this.modelConfigId = modelConfigIdCache;
+    if (this.models.length === 0 && modelosCache.length) this.models = modelosCache;
     if (this.modeloPreferido && this.modeloPreferido !== this.currentModel) {
       void this.setModel(this.modeloPreferido).catch(() => {});
     }
@@ -732,6 +775,7 @@ class GooseSession extends EventEmitter {
     if (!model) return;
     // El schema nuevo lo llama `configId`; goose todavía emite `id`.
     this.modelConfigId = model.configId ?? model.id;
+    if (this.modelConfigId) modelConfigIdCache = this.modelConfigId;
     this.models = (model.options ?? [])
       .flatMap((o: any) => (Array.isArray(o.options) ? o.options : [o]))
       .map((o: any) => ({ value: o.value, name: o.name }));
@@ -1235,6 +1279,10 @@ export function subscribe(id: string, onEvent: (e: AcpEvent) => void) {
     onEvent({ type: "started", sessionId: s.sessionId });
     if (s.models.length) {
       onEvent({ type: "models", options: s.models, current: s.currentModel });
+    } else if (modelosCache.length) {
+      // El agente no trajo catálogo: se sirve el último conocido para que el
+      // selector no desaparezca en hilos reabiertos.
+      onEvent({ type: "models", options: modelosCache, current: preferredModel });
     }
     if (s.configOptions.length > 0) {
       onEvent({ type: "config", options: s.configOptions });
@@ -1265,10 +1313,12 @@ export async function cerrarActual() {
 const MODELS_PATH = process.env.ACP_MODELS_PATH ?? ".data/models.json";
 let modelosCache: ModelOption[] = [];
 let preferredModel: string | null = null;
+let modelConfigIdCache: string | null = null;
 try {
   const guardado = JSON.parse(readFileSync(MODELS_PATH, "utf8"));
   modelosCache = guardado.models ?? [];
   preferredModel = guardado.current ?? null;
+  modelConfigIdCache = guardado.modelConfigId ?? null;
 } catch {
   // primera vez: el selector sale vacío hasta el primer hilo
 }
@@ -1278,7 +1328,11 @@ function guardarModelos() {
     mkdirSync(dirname(MODELS_PATH), { recursive: true });
     writeFileSync(
       MODELS_PATH,
-      JSON.stringify({ models: modelosCache, current: preferredModel }, null, 2),
+      JSON.stringify(
+        { models: modelosCache, current: preferredModel, modelConfigId: modelConfigIdCache },
+        null,
+        2
+      ),
     );
   } catch (e) {
     console.warn("[acp] no pude guardar los modelos:", String(e).slice(0, 100));

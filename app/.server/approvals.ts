@@ -11,6 +11,9 @@
  *   ACP_PERMISSION_TIMEOUT_MS=1800000     sin respuesta en ese tiempo, se RECHAZA (30 min).
  *   ACP_PERMISSION_NOTIFY_URL=            opcional: URL a la que se hace POST con el aviso
  *                                         (p. ej. un tema de ntfy.sh para que llegue al celular).
+ *   ACP_PUBLIC_URL=                       opcional: la URL de la oficina en tu tailnet
+ *                                         (https://pop-os.xxx.ts.net). Con ella, el aviso de
+ *                                         ntfy trae botones de Aprobar / Rechazar.
  *
  * Lo pendiente vive en memoria: si el server se reinicia, la petición del agente
  * muere con la conexión, así que no hay nada que rescatar.
@@ -51,6 +54,7 @@ const AUTO_KINDS = new Set(
 );
 const TIMEOUT_MS = Math.max(10_000, Number(process.env.ACP_PERMISSION_TIMEOUT_MS ?? 30 * 60_000) || 30 * 60_000);
 const NOTIFY_URL = process.env.ACP_PERMISSION_NOTIFY_URL || "";
+const PUBLIC_URL = (process.env.ACP_PUBLIC_URL || "").replace(/\/+$/, "");
 const MAX_HISTORY = 50;
 
 const pendientes = new Map<string, { approval: Approval; resolve: (o: Outcome) => void; timer: NodeJS.Timeout }>();
@@ -76,15 +80,35 @@ function archivar(a: Approval) {
   if (historial.length > MAX_HISTORY) historial.length = MAX_HISTORY;
 }
 
+/** Un header con acentos, en el formato que entiende ntfy (RFC 2047). */
+const utf8Header = (s: string) => `=?UTF-8?B?${Buffer.from(s, "utf8").toString("base64")}?=`;
+
 function avisar(a: Approval) {
   if (!NOTIFY_URL) return;
-  const texto = `El master pide permiso: ${a.tool.title}${a.conversationTitle ? ` (hilo "${a.conversationTitle}")` : ""}.\niris approve ${a.id.slice(0, 8)}  ·  iris deny ${a.id.slice(0, 8)}`;
-  fetch(NOTIFY_URL, {
-    method: "POST",
-    headers: { "content-type": "text/plain; charset=utf-8", Title: "Aprobación pendiente", Tags: "warning" },
-    body: texto,
-    signal: AbortSignal.timeout(5000),
-  }).catch((e) => console.warn("[approvals] aviso:", (e as Error).message));
+  const id8 = a.id.slice(0, 8);
+  const texto =
+    `${a.tool.title}` +
+    (a.conversationTitle ? `\nHilo: ${a.conversationTitle}` : "") +
+    `\n\niris approve ${id8}  ·  iris deny ${id8}`;
+  const headers: Record<string, string> = {
+    "content-type": "text/plain; charset=utf-8",
+    Title: utf8Header("El master pide permiso"),
+    Tags: "raised_hand",
+    Priority: "high",
+  };
+  // Con la URL de la oficina en tu tailnet, la notificación trae botones que
+  // contestan directo (el teléfono hace el POST, así que debe estar en Tailscale).
+  if (PUBLIC_URL) {
+    const url = `${PUBLIC_URL}/api/approvals/${a.id}`;
+    const accion = (label: string, decision: Decision) =>
+      `http, ${label}, ${url}, method=POST, headers.content-type=application/json, body={"decision":"${decision}"}, clear=true`;
+    headers.Actions = [accion("Aprobar", "approve"), accion("Rechazar", "deny")].join("; ");
+  }
+  fetch(NOTIFY_URL, { method: "POST", headers, body: texto, signal: AbortSignal.timeout(5000) })
+    .then((r) => {
+      if (!r.ok) console.warn(`[approvals] aviso: HTTP ${r.status}`);
+    })
+    .catch((e) => console.warn("[approvals] aviso:", (e as Error).message));
 }
 
 /**

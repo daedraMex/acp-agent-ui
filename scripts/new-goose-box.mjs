@@ -14,7 +14,10 @@ const API = "https://www.easybits.cloud/api/v2";
 const KEY = process.env.EASYBITS_API_KEY;
 if (!KEY) throw new Error("falta EASYBITS_API_KEY");
 const NAME = process.argv[2] ?? "goose-demo";
-const MODEL = process.env.GOOSE_MODEL ?? "deepseek-v4-flash";
+const MODEL = process.env.GOOSE_MODEL ?? "deepseek-flash";
+// EasyBits dejó de vender tokens de IA (14 dic 2026): el cerebro es tu propia llave de DeepSeek.
+const LLM_KEY = process.env.DEEPSEEK_API_KEY;
+if (!LLM_KEY) throw new Error("falta DEEPSEEK_API_KEY");
 
 const rest = async (p, o = {}) => {
   const r = await fetch(API + p, {
@@ -34,7 +37,7 @@ const since = () => `${((Date.now() - t0) / 1000).toFixed(1)}s`;
 //    ocio la caja se duerme en vez de morir, y el WebSocket la despierta.
 const box = await rest("/sandboxes", {
   method: "POST",
-  body: { name: NAME, template: "dev-box", timeoutSeconds: 14400, suspendOnIdle: true },
+  body: { name: NAME, template: "dev-box", timeoutSeconds: 3600, suspendOnIdle: true },
 });
 const ID = box.sandboxId;
 console.log(`creada ${ID} (${since()})`);
@@ -76,7 +79,7 @@ chmod 755 /usr/local/bin/goose
 await exec(`
 set -e
 mkdir -p /root/.config/goose /data/work
-printf 'GOOSE_PROVIDER=openai\\nGOOSE_MODEL=%s\\nOPENAI_BASE_URL=https://www.easybits.cloud/api/v2/llm/v1\\nOPENAI_API_KEY=%s\\n' '${MODEL}' '${KEY}' > /root/.config/goose/.env
+printf 'GOOSE_PROVIDER=openai\\nGOOSE_MODEL=%s\\nOPENAI_HOST=https://api.deepseek.com\\nOPENAI_BASE_PATH=chat/completions\\nOPENAI_API_KEY=%s\\n' '${MODEL}' '${LLM_KEY}' > /root/.config/goose/.env
 chmod 600 /root/.config/goose/.env
 `);
 console.log(`LLM configurado (${since()})`);

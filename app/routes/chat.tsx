@@ -9,9 +9,11 @@ import { MainPanelLayout } from "~/components/Layout/MainPanelLayout";
 import { ChatInputCard } from "~/components/ChatInputCard";
 import { ChatInput } from "~/components/ChatInput";
 import { ChatConfigBar } from "~/components/ChatConfigBar";
-import { Markdown } from "~/components/Markdown";
-import { ToolCalls } from "~/components/ToolCalls";
-import { MessageUsageStats } from "~/components/MessageUsageStats";
+import {
+  AssistantMessageItem,
+  ConversationArea,
+  UserMessageItem,
+} from "~/components/Conversation";
 import { ArrowDown } from "lucide-react";
 import { ConnectingState } from "~/components/ConnectingState";
 import { useAcpStream, type ConnectPhase, type Turn } from "~/hooks/useAcpStream";
@@ -95,45 +97,6 @@ export async function loader({ params }: Route.LoaderArgs) {
     nextBefore: ventana.nextBefore,
     error: null as string | null,
   };
-}
-
-function Bubble({ turn }: { turn: Turn }) {
-  if (turn.role === "user") {
-    return (
-      <div className="flex justify-end">
-        <div className="user-message user-message-bubble max-w-[80%] rounded-2xl rounded-br-md bg-[var(--color-primary-subtle)] px-4 py-2.5 text-sm text-[var(--color-primary-text)]">
-          {turn.images && turn.images.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-2">
-              {turn.images.map((img, i) => (
-                <img
-                  key={i}
-                  src={`data:${img.mimeType};base64,${img.data}`}
-                  alt={`imagen adjunta ${i + 1}`}
-                  className="max-h-48 max-w-56 rounded-lg object-contain"
-                />
-              ))}
-            </div>
-          )}
-          {turn.text}
-        </div>
-      </div>
-    );
-  }
-  return (
-    <div className="agent-message agent-message-bubble max-w-[90%]">
-      {turn.thought && (
-        <details className="mb-3 text-xs text-text-secondary">
-          <summary className="cursor-pointer select-none">Pensando…</summary>
-          <p className="mt-2 whitespace-pre-wrap border-l-2 border-border-secondary pl-3">
-            {turn.thought}
-          </p>
-        </details>
-      )}
-      {turn.tools && turn.tools.length > 0 && <ToolCalls tools={turn.tools} />}
-      {turn.text && <Markdown>{turn.text}</Markdown>}
-      {turn.usage && <MessageUsageStats {...turn.usage} />}
-    </div>
-  );
 }
 
 // Cada conversación necesita su propio estado: sin la key, React reusa la
@@ -236,6 +199,8 @@ function ChatView() {
     }
   );
 
+  const lastUser = [...turns].reverse().find((t) => t.role === "user");
+
   const irAbajo = () =>
     bottom.current?.scrollIntoView({ behavior: "smooth", block: "end" });
 
@@ -295,46 +260,54 @@ function ChatView() {
   return (
     <MainPanelLayout>
       <div className="flex h-full min-h-0 flex-col">
-        <div ref={scroller} onScroll={alScroll} className="relative min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-4 py-8 sm:px-6">
-            {!connected && turns.length === 0 && (
-              <ConnectingState phase={phase} error={error} />
-            )}
-            {loadError && (
-              <p className="rounded-xl border border-border-primary px-4 py-3 text-sm text-text-secondary">
-                {loadError}
-              </p>
-            )}
-            {cargandoViejo && (
-              <p className="text-center text-xs text-text-tertiary">cargando anteriores…</p>
-            )}
-            {turns.map((turn, i) => (
-              <Bubble key={i} turn={turn} />
-            ))}
+        <ConversationArea ref={scroller} onScroll={alScroll}>
+          {!connected && turns.length === 0 && (
+            <ConnectingState phase={phase} error={error} />
+          )}
+          {loadError && (
+            <p className="rounded-xl border border-border-primary px-4 py-3 text-sm text-text-secondary">
+              {loadError}
+            </p>
+          )}
+          {cargandoViejo && (
+            <p className="text-center text-xs text-text-tertiary">cargando anteriores…</p>
+          )}
+          {turns.map((turn, i) =>
+            turn.role === "user" ? (
+              <UserMessageItem key={i} turn={turn} />
+            ) : (
+              <AssistantMessageItem
+                key={i}
+                turn={turn}
+                busy={busy && i === turns.length - 1}
+                showActions={i === turns.length - 1}
+                onRegenerate={lastUser ? () => void send(lastUser.text, lastUser.images) : undefined}
+              />
+            )
+          )}
 
-            {busy && turns[turns.length - 1]?.role === "user" && (
-              <div className="flex flex-col gap-1.5">
-                <div className="flex gap-1">
-                  {[0, 1, 2].map((i) => (
-                    <span
-                      key={i}
-                      className="h-1.5 w-1.5 animate-pulse rounded-full bg-text-tertiary"
-                      style={{ animationDelay: `${i * 150}ms` }}
-                    />
-                  ))}
-                </div>
-                <WaitLabel phase={phase} />
+          {busy && turns[turns.length - 1]?.role === "user" && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex gap-1">
+                {[0, 1, 2].map((i) => (
+                  <span
+                    key={i}
+                    className="h-1.5 w-1.5 animate-pulse rounded-full bg-text-tertiary"
+                    style={{ animationDelay: `${i * 150}ms` }}
+                  />
+                ))}
               </div>
-            )}
-            {notice && (
-              <p className="text-sm text-text-tertiary">{notice}</p>
-            )}
-            {error && (connected || turns.length > 0) && (
-              <p className="text-sm text-text-danger">{error}</p>
-            )}
-            <div ref={bottom} />
-          </div>
-        </div>
+              <WaitLabel phase={phase} />
+            </div>
+          )}
+          {notice && (
+            <p className="text-sm text-text-tertiary">{notice}</p>
+          )}
+          {error && (connected || turns.length > 0) && (
+            <p className="text-sm text-text-danger">{error}</p>
+          )}
+          <div ref={bottom} />
+        </ConversationArea>
 
         <div className="relative mx-auto w-full max-w-3xl px-4 pb-4 sm:px-6 sm:pb-6">
           {!abajo && (

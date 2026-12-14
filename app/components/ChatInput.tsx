@@ -258,10 +258,12 @@ export function ChatInput({
           disabled={!busy && !puedeEnviar}
           aria-label={busy ? "Detener" : "Enviar"}
           className={cn(
-            "flex h-8 w-8 items-center justify-center rounded-full transition-colors",
-            busy || puedeEnviar
-              ? "bg-background-inverse text-text-inverse"
-              : "bg-background-disabled text-text-disabled"
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-all duration-150",
+            busy
+              ? "bg-[var(--color-danger-bg)] text-[var(--color-danger-text)]"
+              : puedeEnviar
+                ? "bg-[var(--color-primary)] text-[var(--color-badge-text)] shadow-sm hover:bg-[var(--color-primary-hover)] active:scale-95"
+                : "bg-[var(--color-surface-subtle)] text-[var(--color-text-caption)]"
           )}
         >
           {busy ? <Square className="h-3 w-3 fill-current" /> : <ArrowUp className="h-4 w-4" />}

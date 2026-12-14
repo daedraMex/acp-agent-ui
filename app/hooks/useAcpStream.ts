@@ -43,6 +43,7 @@ export interface Turn {
   role: "user" | "assistant";
   text: string;
   images?: ImagePayload[];
+  at?: number;
   thought?: string;
   tools?: ToolEntry[];
   usage?: { used: number; size: number; cost: number };
@@ -202,7 +203,7 @@ export function useAcpStream(
         setNotice("Todavía estoy conectando con el agente; inténtalo en un momento.");
         return;
       }
-      setTurns((prev) => [...prev, { role: "user", text, images }]);
+      setTurns((prev) => [...prev, { role: "user", text, images, at: Date.now() }]);
       setBusy(true);
       streaming.current = false;
       try {

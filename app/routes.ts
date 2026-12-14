@@ -13,7 +13,10 @@ export default [
   route("api/conversations/:id/messages", "routes/api.conversations.$id.messages.ts"),
   route("api/conversations/:id/config", "routes/api.conversations.$id.config.ts"),
   route("api/conversations/:id/model", "routes/api.conversations.$id.model.ts"),
+  route("api/conversations/:id/open", "routes/api.conversations.$id.open.ts"),
   route("api/agent-sessions", "routes/api.agent-sessions.ts"),
+  route("api/approvals", "routes/api.approvals.ts"),
+  route("api/approvals/:id", "routes/api.approvals.$id.ts"),
 
   layout("routes/_shell.tsx", [
     index("routes/hub.tsx"),

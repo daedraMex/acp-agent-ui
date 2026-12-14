@@ -1,0 +1,184 @@
+/**
+ * Aprobaciones: cuando el agente pide permiso (`session/request_permission`)
+ * la petición se guarda aquí y el turno ESPERA hasta que alguien decida, con
+ * `POST /api/approvals/:id` (lo usa `iris approve` / `iris deny`).
+ *
+ * Variables de entorno:
+ *   ACP_PERMISSIONS=ask|auto              ask (default): preguntar. auto: lo de antes, aprobar todo.
+ *   ACP_PERMISSIONS_AUTO_KINDS=read,search,think
+ *                                         tipos de herramienta que se aprueban solos aun en "ask".
+ *                                         Vacío = preguntar todo.
+ *   ACP_PERMISSION_TIMEOUT_MS=1800000     sin respuesta en ese tiempo, se RECHAZA (30 min).
+ *   ACP_PERMISSION_NOTIFY_URL=            opcional: URL a la que se hace POST con el aviso
+ *                                         (p. ej. un tema de ntfy.sh para que llegue al celular).
+ *
+ * Lo pendiente vive en memoria: si el server se reinicia, la petición del agente
+ * muere con la conexión, así que no hay nada que rescatar.
+ */
+import { randomUUID } from "node:crypto";
+
+export type ApprovalStatus = "pending" | "approved" | "denied" | "expired" | "cancelled";
+export type Decision = "approve" | "always" | "deny";
+
+export interface PermissionOption {
+  optionId: string;
+  name?: string;
+  kind?: string; // allow_once | allow_always | reject_once | reject_always
+}
+
+export interface Approval {
+  id: string;
+  sessionId: string | null;
+  conversationTitle: string | null;
+  tool: { id: string; title: string; kind: string | null; input?: unknown };
+  options: PermissionOption[];
+  createdAt: number;
+  expiresAt: number;
+  status: ApprovalStatus;
+  decidedAt?: number;
+  decision?: Decision;
+  auto?: boolean;
+}
+
+type Outcome = { outcome: { outcome: "selected"; optionId: string } | { outcome: "cancelled" } };
+
+const MODE = (process.env.ACP_PERMISSIONS ?? "ask").toLowerCase() === "auto" ? "auto" : "ask";
+const AUTO_KINDS = new Set(
+  (process.env.ACP_PERMISSIONS_AUTO_KINDS ?? "read,search,think")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+);
+const TIMEOUT_MS = Math.max(10_000, Number(process.env.ACP_PERMISSION_TIMEOUT_MS ?? 30 * 60_000) || 30 * 60_000);
+const NOTIFY_URL = process.env.ACP_PERMISSION_NOTIFY_URL || "";
+const MAX_HISTORY = 50;
+
+const pendientes = new Map<string, { approval: Approval; resolve: (o: Outcome) => void; timer: NodeJS.Timeout }>();
+const historial: Approval[] = [];
+
+/** Elige la opción ACP que corresponde a la decisión. */
+function outcomeFor(options: PermissionOption[], decision: Decision): Outcome {
+  const by = (...kinds: string[]) => kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean);
+  const opt =
+    decision === "always"
+      ? by("allow_always", "allow_once")
+      : decision === "approve"
+        ? by("allow_once", "allow_always")
+        : by("reject_once", "reject_always");
+  if (opt) return { outcome: { outcome: "selected", optionId: opt.optionId } };
+  // Sin opción de rechazo, "cancelled" es la forma ACP de decir que no.
+  if (decision === "deny") return { outcome: { outcome: "cancelled" } };
+  return { outcome: { outcome: "selected", optionId: options[0]?.optionId ?? "allow" } };
+}
+
+function archivar(a: Approval) {
+  historial.unshift({ ...a });
+  if (historial.length > MAX_HISTORY) historial.length = MAX_HISTORY;
+}
+
+function avisar(a: Approval) {
+  if (!NOTIFY_URL) return;
+  const texto = `El master pide permiso: ${a.tool.title}${a.conversationTitle ? ` (hilo "${a.conversationTitle}")` : ""}.\niris approve ${a.id.slice(0, 8)}  ·  iris deny ${a.id.slice(0, 8)}`;
+  fetch(NOTIFY_URL, {
+    method: "POST",
+    headers: { "content-type": "text/plain; charset=utf-8", Title: "Aprobación pendiente", Tags: "warning" },
+    body: texto,
+    signal: AbortSignal.timeout(5000),
+  }).catch((e) => console.warn("[approvals] aviso:", (e as Error).message));
+}
+
+/**
+ * Lo llama el handler de `session/request_permission`. Devuelve la respuesta
+ * ACP; en modo "ask" no resuelve hasta que alguien decida o venza el plazo.
+ */
+export function pedirPermiso(
+  params: any,
+  ctx: { conversationTitle: string | null; onChange: (a: Approval) => void }
+): Promise<Outcome> {
+  const tc = params?.toolCall ?? {};
+  const options: PermissionOption[] = (params?.options ?? []).map((o: any) => ({
+    optionId: String(o.optionId),
+    name: o.name,
+    kind: o.kind,
+  }));
+  const now = Date.now();
+  const approval: Approval = {
+    id: randomUUID(),
+    sessionId: params?.sessionId ?? null,
+    conversationTitle: ctx.conversationTitle,
+    tool: {
+      id: tc.toolCallId ?? "?",
+      title: tc.title ?? "herramienta",
+      kind: tc.kind ?? null,
+      input: tc.rawInput,
+    },
+    options,
+    createdAt: now,
+    expiresAt: now + TIMEOUT_MS,
+    status: "pending",
+  };
+
+  const kind = (approval.tool.kind ?? "").toLowerCase();
+  if (MODE === "auto" || (kind && AUTO_KINDS.has(kind))) {
+    Object.assign(approval, { status: "approved", decision: "approve", decidedAt: now, auto: true });
+    archivar(approval);
+    return Promise.resolve(outcomeFor(options, "approve"));
+  }
+
+  return new Promise<Outcome>((resolve) => {
+    const timer = setTimeout(() => cerrar(approval.id, "expired", "deny"), TIMEOUT_MS);
+    pendientes.set(approval.id, {
+      approval,
+      timer,
+      resolve: (o) => {
+        ctx.onChange({ ...approval });
+        resolve(o);
+      },
+    });
+    ctx.onChange({ ...approval });
+    avisar(approval);
+    console.log(`[approvals] pendiente ${approval.id.slice(0, 8)}: ${approval.tool.title}`);
+  });
+}
+
+function cerrar(id: string, status: ApprovalStatus, decision: Decision): Approval | null {
+  const p = pendientes.get(id);
+  if (!p) return null;
+  pendientes.delete(id);
+  clearTimeout(p.timer);
+  Object.assign(p.approval, { status, decision, decidedAt: Date.now() });
+  archivar(p.approval);
+  console.log(`[approvals] ${id.slice(0, 8)} → ${status}`);
+  p.resolve(status === "cancelled" ? { outcome: { outcome: "cancelled" } } : outcomeFor(p.approval.options, decision));
+  return { ...p.approval };
+}
+
+/** Decide una aprobación pendiente. Acepta id completo o prefijo único. */
+export function decidir(idOPrefijo: string, decision: Decision):
+  | { ok: true; approval: Approval }
+  | { ok: false; status: 404 | 409; error: string } {
+  const ids = [...pendientes.keys()].filter((k) => k === idOPrefijo || k.startsWith(idOPrefijo));
+  if (ids.length > 1) return { ok: false, status: 409, error: `"${idOPrefijo}" es ambiguo` };
+  if (ids.length === 0) {
+    const ya = historial.find((h) => h.id === idOPrefijo || h.id.startsWith(idOPrefijo));
+    return ya
+      ? { ok: false, status: 409, error: `esa aprobación ya está ${ya.status}` }
+      : { ok: false, status: 404, error: "no hay ninguna aprobación pendiente con ese id" };
+  }
+  const status: ApprovalStatus = decision === "deny" ? "denied" : "approved";
+  return { ok: true, approval: cerrar(ids[0], status, decision)! };
+}
+
+/** Al cerrar un hilo, lo que quedó pendiente ya no tiene a quién contestarle. */
+export function cancelarDeSesion(sessionId: string | null) {
+  for (const [id, p] of pendientes) {
+    if (!sessionId || p.approval.sessionId === sessionId) cerrar(id, "cancelled", "deny");
+  }
+}
+
+export function listarAprobaciones(todas = false): Approval[] {
+  const vivas = [...pendientes.values()].map((p) => ({ ...p.approval }));
+  return todas ? [...vivas, ...historial] : vivas;
+}
+
+export const modoPermisos = () => ({ mode: MODE, autoKinds: [...AUTO_KINDS], timeoutMs: TIMEOUT_MS, notify: !!NOTIFY_URL });

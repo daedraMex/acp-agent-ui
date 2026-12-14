@@ -155,6 +155,9 @@ function ago(ms) {
 
 const enc = encodeURIComponent;
 
+/** Id corto para mostrar: los UUID se recortan; los de goose (20261214_3) van completos. */
+const shortId = (id = "") => (/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(id) ? id.slice(0, 8) : id);
+
 async function api(base, method, path, body, timeoutMs = 120_000) {
   let res;
   try {
@@ -249,11 +252,12 @@ async function resolveId(base, id) {
   if (!id) throw new CliError("falta el <id> del hilo (búscalo con `iris ls`)", EXIT.USAGE);
   if (id === "nuevo" || /^[0-9a-f-]{36}$/i.test(id)) return id;
   const all = await listConversations(base);
+  if (all.some((c) => c.id === id)) return id;
   const hits = all.filter((c) => c.id.startsWith(id));
   if (hits.length === 1) return hits[0].id;
   if (hits.length === 0) throw new CliError(`no hay ningún hilo que empiece con "${id}"`, EXIT.NOT_FOUND);
   throw new CliError(
-    `"${id}" es ambiguo: ${hits.map((h) => h.id.slice(0, 12)).join(", ")}`,
+    `"${id}" es ambiguo: ${hits.map((h) => h.id).join(", ")}`,
     EXIT.USAGE
   );
 }
@@ -376,7 +380,7 @@ function streamPrinter(opts) {
 }
 
 function footer(r) {
-  const parts = [`hilo ${r.conversationId.slice(0, 8)}`];
+  const parts = [`hilo ${shortId(r.conversationId)}`];
   if (r.usage?.used) parts.push(`${r.usage.used.toLocaleString("es-MX")} tokens de contexto`);
   if (r.usage?.cost) parts.push(`$${r.usage.cost.toFixed(4)}`);
   return C.dim(`— ${parts.join(" · ")}`);
@@ -403,7 +407,7 @@ const commands = {
     const r = { ok: true, url: ctx.base, conversations: list.length, active: activo?.id ?? null, busy: !!activo?.busy, pendingApprovals: pend ? pend.approvals.length : null };
     if (ctx.json) return printJson(r);
     out(`${C.green("●")} oficina en ${C.bold(ctx.base)}`);
-    out(`  ${list.length} hilos · ${activo ? `abierto: ${activo.id.slice(0, 8)} "${activo.title}"${activo.busy ? " (respondiendo)" : ""}` : "ninguno abierto"}`);
+    out(`  ${list.length} hilos · ${activo ? `abierto: ${shortId(activo.id)} "${activo.title}"${activo.busy ? " (respondiendo)" : ""}` : "ninguno abierto"}`);
     if (pend?.approvals.length) out(`  ${C.bold(`${pend.approvals.length} permiso(s) esperando tu decisión`)} → iris approvals`);
   },
 
@@ -417,7 +421,7 @@ const commands = {
     if (!list.length) return out(C.dim("no hay hilos todavía. Empieza uno con: iris new \"hola\""));
     for (const c of list) {
       const mark = c.activo ? C.green("●") : " ";
-      out(`${mark} ${C.cyan(c.id.slice(0, 8))}  ${(c.title || "Sin título").slice(0, 50).padEnd(50)}  ${String(c.messageCount ?? 0).padStart(4)} msj  ${C.dim(ago(c.updatedAt))}`);
+      out(`${mark} ${C.cyan(shortId(c.id).padEnd(12))}  ${(c.title || "Sin título").slice(0, 50).padEnd(50)}  ${String(c.messageCount ?? 0).padStart(4)} msj  ${C.dim(ago(c.updatedAt))}`);
     }
   },
 
@@ -456,7 +460,7 @@ const commands = {
     await openConversation(ctx.base, id);
     await api(ctx.base, "POST", `/api/conversations/${enc(id)}/model`, { value });
     if (ctx.json) return printJson({ ok: true, conversationId: id, model: value });
-    out(`${C.green("✓")} hilo ${id.slice(0, 8)} ahora usa ${C.bold(value)}`);
+    out(`${C.green("✓")} hilo ${shortId(id)} ahora usa ${C.bold(value)}`);
   },
 
   async chat(ctx) {
@@ -464,7 +468,7 @@ const commands = {
     if (!process.stdin.isTTY) throw new CliError("chat necesita una terminal interactiva; desde scripts usa send", EXIT.USAGE);
     let id = ctx.args[0] ? await resolveId(ctx.base, ctx.args[0]) : null;
     if (id) id = (await openConversation(ctx.base, id)).conversationId ?? id;
-    err(C.dim(`conectado a ${ctx.base}${id ? ` · hilo ${id.slice(0, 8)}` : " · hilo nuevo"} · /salir para terminar`));
+    err(C.dim(`conectado a ${ctx.base}${id ? ` · hilo ${shortId(id)}` : " · hilo nuevo"} · /salir para terminar`));
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     rl.on("SIGINT", () => {
       rl.close();
@@ -587,7 +591,7 @@ async function sendTo(ctx, id, text) {
     // Sin esperar: hay que mandar el mensaje sin SSE.
     await api(ctx.base, "POST", `/api/conversations/${enc(id)}/messages`, { text });
     if (ctx.json) return printJson({ conversationId: id, queued: true });
-    return out(`${C.green("✓")} encolado en el hilo ${id.slice(0, 8)}`);
+    return out(`${C.green("✓")} encolado en el hilo ${shortId(id)}`);
   }
   const r = await runTurn(ctx.base, id, text, {
     timeoutMs: timeoutOf(ctx.opts.timeout),

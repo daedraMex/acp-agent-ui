@@ -1,0 +1,17 @@
+{
+  "name": "iris-cli",
+  "version": "0.1.0",
+  "description": "CLI para hablar con el agente master de acp-agent-ui desde la terminal (personas y agentes).",
+  "type": "module",
+  "bin": {
+    "iris": "bin/iris.mjs"
+  },
+  "files": [
+    "bin",
+    "skill"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT"
+}

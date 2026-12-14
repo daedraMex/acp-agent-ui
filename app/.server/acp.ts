@@ -12,6 +12,7 @@ import { client } from "@agentclientprotocol/sdk";
 import { createWebSocketStream } from "@agentclientprotocol/sdk/experimental/ws-client";
 import { WebSocket } from "ws";
 import type { ConfigOption, ConnectPhase, ImagePayload, ModelOption } from "~/hooks/useAcpStream";
+import { cancelarDeSesion, pedirPermiso } from "./approvals";
 import { añadirMensajes, guardarMensajes, leerMensajes, leerVentana, ventanaDe } from "./store";
 
 // Sin URL no se inventa una: un fallback hardcodeado manda la sesión a la caja de otro y el
@@ -163,6 +164,16 @@ export type AcpEvent =
   | { type: "done"; stopReason: string; usage: unknown }
   | { type: "error"; message: string }
   | { type: "warning"; message: string }
+  // El agente pidió permiso y el turno espera una decisión (iris approve/deny).
+  | {
+      type: "permission";
+      id: string;
+      toolId: string;
+      title: string;
+      kind: string | null;
+      status: "pending" | "approved" | "denied" | "expired" | "cancelled";
+      expiresAt: number;
+    }
   // Por dónde va la conexión, para que la UI no diga "Conectando…" a secas
   // durante los ~15s que tarda despertar una caja dormida.
   | { type: "status"; phase: ConnectPhase }
@@ -406,18 +417,32 @@ async function conexionCompartida() {
     // Los handlers se registran ANTES de conectar, y hablan con el hilo abierto
     // en ese momento: la conexión sobrevive a las sesiones.
     const app = client({ name: "acp-web3" } as any);
-    app.onRequest("session/request_permission", ({ params }: any) => {
-      const options = params.options ?? [];
-      const allow = options.find((o: any) => o.kind === "allow_once") ?? options[0];
-      const optionId = allow?.optionId ?? options[0]?.optionId;
-      // Se auto-aprueba (tema de la sesión 4), pero la petición se enseña.
+    app.onRequest("session/request_permission", async ({ params }: any) => {
+      // La petición se enseña como herramienta pendiente, como antes.
       actual?.emit("event", {
         type: "tool",
         id: params.toolCall?.toolCallId ?? "?",
         title: params.toolCall?.title ?? "herramienta",
         status: "pending",
       });
-      return { outcome: { outcome: "selected", optionId } };
+      // Y ahora ESPERA a que alguien decida (iris approve / deny), salvo lo que
+      // ACP_PERMISSIONS_AUTO_KINDS deja pasar solo. Ver app/.server/approvals.ts.
+      const sid: string | null = params?.sessionId ?? actual?.sessionId ?? null;
+      return pedirPermiso(params, {
+        conversationTitle: sid ? tituloDe(sid) || null : null,
+        onChange: (a) => {
+          const s = actual && (!sid || actual.sessionId === sid) ? actual : null;
+          s?.emit("event", {
+            type: "permission",
+            id: a.id,
+            toolId: a.tool.id,
+            title: a.tool.title,
+            kind: a.tool.kind,
+            status: a.status,
+            expiresAt: a.expiresAt,
+          });
+        },
+      });
     });
     app.onNotification("session/update", ({ params }: any) => {
       actual?.onSessionUpdate(params?.update ?? {});
@@ -1053,6 +1078,8 @@ class GooseSession extends EventEmitter {
     if (this.closed) return Promise.resolve();
     this.closed = true;
     if (this.idleTimer) clearTimeout(this.idleTimer);
+    // Un permiso sin contestar de este hilo ya no tiene a quién volver.
+    cancelarDeSesion(this.sessionId);
 
     const sid = this.sessionId;
     const conn = this.conn;

@@ -54,7 +54,7 @@ const exec = async (command, timeoutSeconds = 60) => {
 // 2. Reescribir el LLM = DeepSeek directo (mismo formato que new-goose-box.mjs).
 await exec(`
 set -e
-printf 'GOOSE_PROVIDER=openai\\nGOOSE_MODEL=%s\\nOPENAI_BASE_URL=https://api.deepseek.com\\nOPENAI_API_KEY=%s\\n' '${MODEL}' '${DEEPSEEK_KEY}' > /root/.config/goose/.env
+printf 'GOOSE_PROVIDER=openai\\nGOOSE_MODEL=%s\\nOPENAI_BASE_URL=https://api.deepseek.com\\nOPENAI_API_KEY=%s\\nGOOSE_MODE=%s\\n' '${MODEL}' '${DEEPSEEK_KEY}' '${process.env.GOOSE_MODE ?? "smart_approve"}' > /root/.config/goose/.env
 chmod 600 /root/.config/goose/.env
 `);
 console.log(`LLM reescrito (${since()})`);

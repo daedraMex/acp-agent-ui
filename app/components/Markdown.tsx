@@ -10,7 +10,7 @@ import { LinkSafetyModal } from "./LinkSafetyModal";
  */
 export function Markdown({ children }: { children: string }) {
   return (
-    <div className="prose prose-sm max-w-none text-[var(--color-text-main)]">
+    <div className="prose prose-sm max-w-none text-[var(--color-text-main)] prose-code:before:content-none prose-code:after:content-none">
       <Streamdown
         components={{ pre: MarkdownCodeBlock }}
         linkSafety={{ enabled: true, renderModal: (p) => <LinkSafetyModal {...p} /> }}

@@ -61,6 +61,7 @@ Variables de la oficina (en su `.env`):
 |---|---|---|
 | `ACP_PERMISSIONS` | `ask` | `ask` pregunta; `auto` aprueba todo (lo de antes). |
 | `ACP_PERMISSIONS_AUTO_KINDS` | `read,search,think` | Tipos de herramienta que pasan sin preguntar. Vacío = preguntar todo. |
+| `ACP_PERMISSIONS_SAFE_SHELL` | `cat,ls,head,tail,grep,wc,pwd,find,stat,du,tree,file,which,git` | Comandos de shell que sólo leen y pasan sin preguntar, si no traen `; & \| > < `` ` `` `$(`. `git` sólo con status/log/diff/show; `find` sin -delete/-exec. Vacío = preguntar todo el shell. |
 | `ACP_PERMISSION_TIMEOUT_MS` | `1800000` | Sin respuesta en 30 min, se rechaza. |
 | `ACP_PERMISSION_NOTIFY_URL` | — | Opcional: POST con el aviso. Con un tema de [ntfy](https://ntfy.sh) te llega al celular. |
 | `ACP_PUBLIC_URL` | — | Opcional: URL de la oficina en tu tailnet. El aviso de ntfy trae botones Aprobar / Rechazar. |

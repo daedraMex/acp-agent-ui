@@ -8,6 +8,10 @@
  *   ACP_PERMISSIONS_AUTO_KINDS=read,search,think
  *                                         tipos de herramienta que se aprueban solos aun en "ask".
  *                                         Vacío = preguntar todo.
+ *   ACP_PERMISSIONS_SAFE_SHELL=cat,ls,…   comandos de shell de SÓLO LECTURA que pasan sin
+ *                                         preguntar, si no traen nada que encadene o escriba
+ *                                         (; & | > < ` $( ni saltos de línea). Vacío = preguntar
+ *                                         todo el shell. Ver esLecturaSegura().
  *   ACP_PERMISSION_TIMEOUT_MS=1800000     sin respuesta en ese tiempo, se RECHAZA (30 min).
  *   ACP_PERMISSION_NOTIFY_URL=            opcional: URL a la que se hace POST con el aviso
  *                                         (p. ej. un tema de ntfy.sh para que llegue al celular).
@@ -56,6 +60,55 @@ const TIMEOUT_MS = Math.max(10_000, Number(process.env.ACP_PERMISSION_TIMEOUT_MS
 const NOTIFY_URL = process.env.ACP_PERMISSION_NOTIFY_URL || "";
 const PUBLIC_URL = (process.env.ACP_PUBLIC_URL || "").replace(/\/+$/, "");
 const MAX_HISTORY = 50;
+const SAFE_SHELL = new Set(
+  (process.env.ACP_PERMISSIONS_SAFE_SHELL ?? "cat,ls,head,tail,grep,wc,pwd,find,stat,du,tree,file,which,git")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+// git sólo con subcomandos que leen. (branch no: `branch -D` borra.)
+const GIT_LECTURA = new Set(["status", "log", "diff", "show"]);
+// find: lo que borra, ejecuta o escribe archivos.
+const FIND_PELIGROSO = new Set(["-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"]);
+
+/** El comando completo de una petición de shell, o null si no se puede saber con certeza. */
+export function comandoDeShell(tc: any): string | null {
+  const titulo = String(tc?.title ?? "");
+  const raw = tc?.rawInput;
+  const esShell = /^shell\b/i.test(titulo) || tc?.kind === "execute" || (raw && typeof raw === "object" && "command" in raw);
+  if (!esShell) return null;
+  if (raw && typeof raw === "object" && typeof raw.command === "string") return raw.command;
+  if (typeof raw === "string") return raw;
+  // Último recurso: el título "shell · <comando>", pero sólo si no viene recortado.
+  const m = titulo.match(/^shell\s*·\s*(.+)$/i);
+  if (m && !/(…|\.\.\.)\s*$/.test(m[1])) return m[1];
+  return null;
+}
+
+/**
+ * ¿Es un comando que sólo lee? Estricto a propósito: ante la duda, no.
+ * Nada que encadene, redirija o sustituya; el programa en la lista; y para
+ * git y find, sólo sus formas de lectura.
+ */
+export function esLecturaSegura(cmd: string, permitidos: Set<string> = SAFE_SHELL): boolean {
+  if (!cmd || permitidos.size === 0) return false;
+  if (/[;&|<>`\n\r]|\$\(/.test(cmd)) return false;
+  const tokens = cmd.trim().split(/\s+/);
+  const prog = (tokens[0] ?? "").split("/").pop() ?? "";
+  if (!permitidos.has(prog)) return false;
+  if (tokens.some((t) => /^--output/.test(t))) return false;
+  if (prog === "git") {
+    // El subcomando es el primer argumento que no es opción (saltando el valor de -C y -c).
+    let sub = "";
+    for (let i = 1; i < tokens.length; i++) {
+      if (tokens[i] === "-C" || tokens[i] === "-c") { i++; continue; }
+      if (!tokens[i].startsWith("-")) { sub = tokens[i]; break; }
+    }
+    return GIT_LECTURA.has(sub);
+  }
+  if (prog === "find") return !tokens.some((t) => FIND_PELIGROSO.has(t));
+  return true;
+}
 
 const pendientes = new Map<string, { approval: Approval; resolve: (o: Outcome) => void; timer: NodeJS.Timeout }>();
 const historial: Approval[] = [];
@@ -143,7 +196,8 @@ export function pedirPermiso(
   };
 
   const kind = (approval.tool.kind ?? "").toLowerCase();
-  if (MODE === "auto" || (kind && AUTO_KINDS.has(kind))) {
+  const cmd = comandoDeShell(tc);
+  if (MODE === "auto" || (kind && AUTO_KINDS.has(kind)) || (cmd !== null && esLecturaSegura(cmd))) {
     Object.assign(approval, { status: "approved", decision: "approve", decidedAt: now, auto: true });
     archivar(approval);
     return Promise.resolve(outcomeFor(options, "approve"));
@@ -205,4 +259,10 @@ export function listarAprobaciones(todas = false): Approval[] {
   return todas ? [...vivas, ...historial] : vivas;
 }
 
-export const modoPermisos = () => ({ mode: MODE, autoKinds: [...AUTO_KINDS], timeoutMs: TIMEOUT_MS, notify: !!NOTIFY_URL });
+export const modoPermisos = () => ({
+  mode: MODE,
+  autoKinds: [...AUTO_KINDS],
+  safeShell: [...SAFE_SHELL],
+  timeoutMs: TIMEOUT_MS,
+  notify: !!NOTIFY_URL,
+});

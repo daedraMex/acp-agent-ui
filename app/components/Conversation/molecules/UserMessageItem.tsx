@@ -12,7 +12,19 @@ export function UserMessageItem({ turn }: { turn: Turn }) {
 
   return (
     <div className="flex flex-col items-end">
-      <div className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-tr-sm border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-sm leading-relaxed text-[var(--color-text-main)] shadow-xs">
+      <div className="user-message user-message-bubble max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-tr-sm border border-[var(--color-border)] bg-[var(--color-surface)] px-4 py-3 text-sm leading-relaxed text-[var(--color-text-main)] shadow-xs">
+        {turn.images && turn.images.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {turn.images.map((img, i) => (
+              <img
+                key={i}
+                src={`data:${img.mimeType};base64,${img.data}`}
+                alt={`imagen adjunta ${i + 1}`}
+                className="max-h-48 max-w-56 rounded-lg object-contain"
+              />
+            ))}
+          </div>
+        )}
         {turn.text}
       </div>
       {turn.at && mounted && (

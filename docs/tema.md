@@ -103,7 +103,7 @@ Reglas:
 ## 8. Componentes que consumen tokens (mapa rápido)
 
 - `app/components/Sidebar/*` — Sidebar atomic (demo) y `NavigationPanel` (sidebar real)
-- `app/components/ModelSelector/*` — popover de modelo
+- `app/components/ModelPicker.tsx` — selector de modelo (catálogo del agente vía ACP)
 - `app/components/Conversation/*` — feed de mensajes
 - `app/components/ChatInput*.tsx`, `app/components/ui/card.tsx` — caja de chat y cards
 - `app/components/Layout/*` — canvas como fondo general

@@ -1,10 +1,10 @@
 import { Link, useLoaderData } from "react-router";
 import { History } from "lucide-react";
 import { MainPanelLayout } from "~/components/Layout/MainPanelLayout";
-import { listConversations } from "~/.server/acp";
+import { listHistory } from "~/.server/acp";
 
 export async function loader() {
-  return { conversations: listConversations() };
+  return { conversations: await listHistory() };
 }
 
 const fecha = (ms: number) =>
@@ -15,11 +15,11 @@ export default function Sessions() {
 
   return (
     <MainPanelLayout>
-      <div className="mx-auto w-full max-w-3xl px-6 py-10">
+      <div className="mx-auto w-full max-w-3xl min-h-0 flex-1 overflow-y-auto px-6 py-10">
         <h1 className="text-2xl font-light text-text-primary">Historial</h1>
         <p className="mt-1 text-sm text-text-secondary">
-          Las conversaciones vivas de este servidor. No se persisten: un reinicio
-          las borra.
+          Lo que el agente recuerda de su caja. Sobrevive a un reinicio del
+          servidor: el historial no vive aquí.
         </p>
 
         {conversations.length === 0 ? (
@@ -39,7 +39,11 @@ export default function Sessions() {
                   <span className="flex flex-wrap gap-3 text-xs text-text-tertiary">
                     <span>{fecha(c.updatedAt)}</span>
                     <span>{c.messageCount} mensajes</span>
-                    <span>{c.tokens.toLocaleString("es-MX")} tokens</span>
+                    {/* `session/list` no reporta tokens: sólo se muestran los
+                        que este proceso contó de verdad. */}
+                    {c.tokens > 0 && (
+                      <span>{c.tokens.toLocaleString("es-MX")} tokens</span>
+                    )}
                     {c.busy && <span className="text-text-success">respondiendo</span>}
                   </span>
                 </Link>
